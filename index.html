@@ -1,10 +1,291 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>user_ab0b45a1_RedFox-Cup</title>
-    <meta http-equiv="refresh" content="0; url=TstBot.py" />
-</head>
-<body>
-    <p>Redirecting to TstBot.py...</p>
-</body>
-</html>
+import logging
+import json
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
+from typing import Dict, List
+
+logging.basicConfig(
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+ADMIN_ID = 123456789 #حط ايديك
+BOT_TOKEN =  "توكنك"
+
+welcome_message = "مرحباً بك في بوت التواصل! ✨\n\nاكتب رسالتك وسأقوم بإرسالها للإدارة."
+users_data: Dict[int, Dict] = {}
+broadcast_messages: List[Dict] = []
+
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+    
+    users_data[user_id] = {
+        "username": update.effective_user.username,
+        "first_name": update.effective_user.first_name,
+        "last_name": update.effective_user.last_name,
+        "chat_id": chat_id
+    }
+    
+    if user_id == ADMIN_ID:
+        keyboard = [
+            [InlineKeyboardButton("📢 إذاعة للجميع", callback_data='broadcast')],
+            [InlineKeyboardButton("✏️ تغيير رسالة الترحيب", callback_data='change_welcome')],
+            [InlineKeyboardButton("👥 عدد المستخدمين", callback_data='users_count')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await update.message.reply_text(
+            f"مرحباً بالأدمن! 👑\n\n{welcome_message}\n\n⚙️ *لوحة التحكم:*",
+            reply_markup=reply_markup,
+            parse_mode='Markdown'
+        )
+    else:
+        await update.message.reply_text(welcome_message)
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    
+    if user_id == ADMIN_ID:
+        return
+    
+    if user_id not in users_data:
+        users_data[user_id] = {
+            "username": update.effective_user.username,
+            "first_name": update.effective_user.first_name,
+            "last_name": update.effective_user.last_name,
+            "chat_id": update.effective_chat.id
+        }
+    
+    user_info = users_data[user_id]
+    message_to_admin = (
+        f"📩 *رسالة جديدة من مستخدم:*\n\n"
+        f"👤 الاسم: {user_info['first_name']} {user_info.get('last_name', '')}\n"
+        f"🔹 المعرف: @{user_info.get('username', 'لا يوجد')}\n"
+        f"🆔 ID: `{user_id}`\n"
+        f"📝 الرسالة:\n{update.message.text}\n"
+        f"──────────────"
+    )
+    
+    try:
+        await context.bot.send_message(
+            chat_id=ADMIN_ID,
+            text=message_to_admin,
+            parse_mode='Markdown'
+        )
+        
+        await update.message.reply_text("✅ تم إرسال رسالتك للإدارة. سنرد عليك قريباً!")
+    
+    except Exception as e:
+        logger.error(f"خطأ في إرسال الرسالة للأدمن: {e}")
+
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    
+    if query.data == 'broadcast':
+        await broadcast_mode(query, context)
+    elif query.data == 'change_welcome':
+        await change_welcome_mode(query, context)
+    elif query.data == 'users_count':
+        await show_users_count(query, context)
+    elif query.data == 'cancel_broadcast':
+        await cancel_broadcast(query, context)
+    elif query.data == 'back_to_menu':
+        await back_to_menu(query, context)
+
+async def broadcast_mode(query, context):
+    keyboard = [
+        [InlineKeyboardButton("❌ إلغاء", callback_data='cancel_broadcast')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        "📢 *وضع الإذاعة*\n\n"
+        "اكتب الرسالة التي تريد إرسالها لجميع المستخدمين:\n"
+        "(يمكنك استخدام Markdown للتنسيق)",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+    
+    context.user_data['mode'] = 'broadcast'
+
+async def change_welcome_mode(query, context):
+    keyboard = [
+        [InlineKeyboardButton("❌ إلغاء", callback_data='back_to_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        "✏️ *تغيير رسالة الترحيب*\n\n"
+        "الرسالة الحالية:\n"
+        f"`{welcome_message}`\n\n"
+        "أرسل الرسالة الجديدة الآن:",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+    
+    context.user_data['mode'] = 'change_welcome'
+
+async def show_users_count(query, context):
+    keyboard = [
+        [InlineKeyboardButton("↩️ رجوع", callback_data='back_to_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    count = len(users_data)
+    await query.edit_message_text(
+        f"📊 *إحصائيات البوت:*\n\n"
+        f"👥 عدد المستخدمين: {count}\n"
+        f"📨 عدد الرسائل المرسلة: {len(broadcast_messages)}",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+async def cancel_broadcast(query, context):
+    context.user_data['mode'] = None
+    await back_to_menu(query, context)
+
+async def back_to_menu(query, context):
+    context.user_data['mode'] = None
+    
+    keyboard = [
+        [InlineKeyboardButton("📢 إذاعة للجميع", callback_data='broadcast')],
+        [InlineKeyboardButton("✏️ تغيير رسالة الترحيب", callback_data='change_welcome')],
+        [InlineKeyboardButton("👥 عدد المستخدمين", callback_data='users_count')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        f"مرحباً بالأدمن! 👑\n\n{welcome_message}\n\n⚙️ *لوحة التحكم:*",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+
+async def handle_admin_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    
+    if user_id != ADMIN_ID:
+        return
+    
+    mode = context.user_data.get('mode')
+    
+    if mode == 'broadcast':
+        await process_broadcast(update, context)
+    elif mode == 'change_welcome':
+        await process_welcome_change(update, context)
+
+async def process_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.message.text
+    sent_count = 0
+    failed_count = 0
+    
+    broadcast_messages.append({
+        "text": message,
+        "count": len(users_data)
+    })
+    
+    for user_id, user_data in users_data.items():
+        try:
+            if user_id != ADMIN_ID:
+                await context.bot.send_message(
+                    chat_id=user_data['chat_id'],
+                    text=f"📢 *إشعار من الإدارة:*\n\n{message}",
+                    parse_mode='Markdown'
+                )
+                sent_count += 1
+        except Exception as e:
+            logger.error(f"فشل إرسال للمستخدم {user_id}: {e}")
+            failed_count += 1
+    
+    keyboard = [
+        [InlineKeyboardButton("📢 إذاعة جديدة", callback_data='broadcast')],
+        [InlineKeyboardButton("↩️ القائمة الرئيسية", callback_data='back_to_menu')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        f"✅ *تمت الإذاعة بنجاح!*\n\n"
+        f"✔️ تم الإرسال لـ: {sent_count} مستخدم\n"
+        f"✖️ فشل الإرسال لـ: {failed_count} مستخدم",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+    
+    context.user_data['mode'] = None
+
+async def process_welcome_change(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global welcome_message
+    welcome_message = update.message.text
+    
+    keyboard = [
+        [InlineKeyboardButton("📢 إذاعة للجميع", callback_data='broadcast')],
+        [InlineKeyboardButton("✏️ تغيير رسالة الترحيب", callback_data='change_welcome')],
+        [InlineKeyboardButton("👥 عدد المستخدمين", callback_data='users_count')]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        f"✅ *تم تحديث رسالة الترحيب بنجاح!*\n\n"
+        f"الرسالة الجديدة:\n`{welcome_message}`\n\n"
+        f"⚙️ *لوحة التحكم:*",
+        reply_markup=reply_markup,
+        parse_mode='Markdown'
+    )
+    
+    context.user_data['mode'] = None
+
+async def load_data():
+    global welcome_message, users_data, broadcast_messages
+    
+    try:
+        with open("bot_data.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+        
+        welcome_message = data.get("welcome_message", welcome_message)
+        users_data = data.get("users_data", {})
+        broadcast_messages = data.get("broadcast_messages", [])
+        
+        logger.info("تم تحميل البيانات")
+    except FileNotFoundError:
+        logger.info("لم يتم العثور على بيانات سابقة")
+
+async def save_data():
+    data = {
+        "welcome_message": welcome_message,
+        "users_data": users_data,
+        "broadcast_messages": broadcast_messages
+    }
+    
+    with open("bot_data.json", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    
+    logger.info("تم حفظ البيانات")
+
+async def post_init(application: Application):
+    await load_data()
+
+async def post_stop(application: Application):
+    await save_data()
+
+def main():
+    application = Application.builder().token(BOT_TOKEN).post_init(post_init).post_stop(post_stop).build()
+    
+    application.add_handler(CommandHandler("start", start_command))
+    application.add_handler(CallbackQueryHandler(button_handler))
+    
+    application.add_handler(MessageHandler(
+        filters.TEXT & filters.User(ADMIN_ID) & ~filters.COMMAND,
+        handle_admin_message
+    ))
+    
+    application.add_handler(MessageHandler(
+        filters.TEXT & ~filters.COMMAND & ~filters.User(ADMIN_ID),
+        handle_message
+    ))
+    
+    application.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+
+if __name__ == '__main__':
+    main()
